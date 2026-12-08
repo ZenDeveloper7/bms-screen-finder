@@ -446,30 +446,30 @@
     style.textContent = `
       .bms-audi-pill-host {
         position: relative !important;
-        overflow: visible !important;
-        margin-bottom: 12px !important;
+        height: auto !important;
+        min-height: 44px !important;
+        padding-top: 4px !important;
+        padding-bottom: 4px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        justify-content: center !important;
       }
       .bms-audi-badge {
-        position: absolute;
-        bottom: -10px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 4;
         display: inline-flex;
         align-items: center;
-        gap: 3px;
-        padding: 1px 7px;
-        border-radius: 4px;
+        justify-content: center;
+        margin-top: 3px;
+        padding: 1px 6px;
+        border-radius: 3px;
         font-family: system-ui, -apple-system, sans-serif;
         font-size: 9.5px;
-        font-weight: 800;
-        line-height: 1.35;
-        letter-spacing: 0.25px;
+        font-weight: 700;
+        line-height: 1.3;
+        letter-spacing: 0.2px;
         white-space: nowrap;
         cursor: pointer;
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
         user-select: none;
-        border: 1px solid rgba(255, 255, 255, 0.22);
       }
       .bms-audi-badge.api {
         background: #F84464;
@@ -482,22 +482,17 @@
       .bms-audi-badge.loading {
         background: #272C3F;
         color: #9CA3B8;
-        border-color: #3A415C;
       }
       .bms-audi-badge.unknown {
+        display: none;
         background: #1E2232;
         color: #CBD5E1;
-        border-color: #3B425E;
-        opacity: 0;
-        transition: opacity 0.14s ease;
       }
-      .bms-audi-pill-host:hover .bms-audi-badge.unknown,
-      .bms-audi-badge.unknown:hover {
-        opacity: 1;
+      .bms-audi-pill-host:hover .bms-audi-badge.unknown {
+        display: inline-flex;
       }
       .bms-audi-badge:hover {
         filter: brightness(1.1);
-        transform: translateX(-50%) translateY(-1px);
       }
     `;
     (document.head || document.documentElement).appendChild(style);
