@@ -34,7 +34,7 @@
     activeVenueFetches: 0,
     attrRules: {},
     inspectorLogs: [],
-    hudVisible: true,
+    hudVisible: false,
     hudCollapsed: false,
     pillTagModal: null,
     badgedPillCount: 0,
@@ -699,7 +699,6 @@
       currentLabel: resolved?.label || '',
       currentNotes: resolved?.notes || ''
     };
-    state.hudVisible = true;
     state.hudCollapsed = false;
     renderHud();
   }
@@ -876,7 +875,7 @@
   }
 
   function renderHud() {
-    if (!state.hudVisible) {
+    if (!state.hudVisible && !state.pillTagModal) {
       if (hudHost) hudHost.style.display = 'none';
       return;
     }

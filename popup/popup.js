@@ -91,7 +91,7 @@ function setupControls() {
 async function loadHudToggle() {
   try {
     const data = await chrome.storage.local.get(STORAGE_KEY_HUD);
-    const visible = typeof data[STORAGE_KEY_HUD] === 'boolean' ? data[STORAGE_KEY_HUD] : true;
+    const visible = typeof data[STORAGE_KEY_HUD] === 'boolean' ? data[STORAGE_KEY_HUD] : false;
     document.getElementById('hud-toggle').checked = visible;
   } catch {
     // Default checked
