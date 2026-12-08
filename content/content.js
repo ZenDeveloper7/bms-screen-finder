@@ -6,9 +6,11 @@
   const STORAGE_KEY_ATTR_RULES = 'venueAttrRules';
   const STORAGE_KEY_HUD = 'hudVisible';
   const STORAGE_KEY_VENUE_CACHE = 'byvenueCacheV1';
-  const VENUE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+  const VENUE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
   const MAX_INSPECTOR_LOGS = 20;
-  const MAX_CONCURRENT_VENUE_FETCHES = 2;
+  const MAX_CONCURRENT_VENUE_FETCHES = 1;
+  const VENUE_FETCH_PACING_MS = 650;
+  const MAX_RETRIES_429 = 2;
 
   const Parser = window.BmsAudiParser;
   if (!Parser) return;
@@ -34,6 +36,9 @@
     venueFetchStatus: new Map(), // `${venueCode}|${dateCode}` -> 'queued' | 'loading' | 'done' | 'error'
     venueFetchQueue: [],
     activeVenueFetches: 0,
+    rateLimitUntil: 0,
+    rateLimitBackoffMs: 5000,
+    rateLimitTimer: null,
     attrRules: {},
     inspectorLogs: [],
     hudVisible: false,
@@ -134,7 +139,7 @@
     return '';
   }
 
-  function enqueueVenueFetch(venueCode, dateCode, regionCode) {
+  function enqueueVenueFetch(venueCode, dateCode, regionCode, priority = false) {
     const vCode = String(venueCode || '').trim().toUpperCase();
     const dCode = String(dateCode || state.dateCode || '').trim();
     const rCode = String(regionCode || resolveRegionCode() || '').trim().toUpperCase();
@@ -146,11 +151,29 @@
     }
 
     state.venueFetchStatus.set(cacheKey, 'queued');
-    state.venueFetchQueue.push({ venueCode: vCode, dateCode: dCode, regionCode: rCode, cacheKey });
+    const job = { venueCode: vCode, dateCode: dCode, regionCode: rCode, cacheKey, retries: 0 };
+    if (priority) {
+      state.venueFetchQueue.unshift(job);
+    } else {
+      state.venueFetchQueue.push(job);
+    }
     drainVenueFetchQueue();
   }
 
   function drainVenueFetchQueue() {
+    if (state.venueFetchQueue.length === 0) return;
+
+    const now = Date.now();
+    if (now < state.rateLimitUntil) {
+      if (!state.rateLimitTimer) {
+        state.rateLimitTimer = setTimeout(() => {
+          state.rateLimitTimer = null;
+          drainVenueFetchQueue();
+        }, state.rateLimitUntil - now + 50);
+      }
+      return;
+    }
+
     while (state.activeVenueFetches < MAX_CONCURRENT_VENUE_FETCHES && state.venueFetchQueue.length > 0) {
       const job = state.venueFetchQueue.shift();
       runVenueFetchJob(job);
@@ -212,6 +235,30 @@
         headers: { Accept: 'application/json' }
       });
 
+      if (resp.status === 429) {
+        const retryAfterSec = Number(resp.headers?.get('retry-after') || 0);
+        const waitMs = retryAfterSec > 0 ? retryAfterSec * 1000 : state.rateLimitBackoffMs;
+        state.rateLimitUntil = Date.now() + waitMs;
+        state.rateLimitBackoffMs = Math.min(state.rateLimitBackoffMs * 2, 30000);
+
+        addInspectorLog({
+          source: 'byvenue-429',
+          endpoint: `HTTP 429 · ${job.venueCode} — cooling down ${Math.round(waitMs / 1000)}s`,
+          candidates: [],
+          hasLayout: false,
+          showtimesFound: 0
+        });
+
+        if (job.retries < MAX_RETRIES_429) {
+          job.retries++;
+          state.venueFetchStatus.set(job.cacheKey, 'queued');
+          state.venueFetchQueue.unshift(job);
+        } else {
+          state.venueFetchStatus.set(job.cacheKey, 'error');
+        }
+        return;
+      }
+
       if (!resp.ok) {
         state.venueFetchStatus.set(job.cacheKey, 'error');
         addInspectorLog({
@@ -223,6 +270,9 @@
         });
         return;
       }
+
+      // Reset backoff on success
+      state.rateLimitBackoffMs = 5000;
 
       const json = await resp.json();
       const shows = Parser.parseByVenueResponse(json, job.venueCode);
@@ -274,7 +324,7 @@
       });
     } finally {
       state.activeVenueFetches--;
-      setTimeout(drainVenueFetchQueue, 120);
+      setTimeout(drainVenueFetchQueue, VENUE_FETCH_PACING_MS);
     }
   }
 
@@ -630,8 +680,12 @@
       const venueName = (link.getAttribute('alt') || link.textContent || '').trim();
       const cacheKey = `${venueCode}|${dateCode}`;
 
-      // Trigger official byvenue API fetch for this visible venue!
-      enqueueVenueFetch(venueCode, dateCode, regionCode);
+      // Only auto-fetch venues currently visible in (or just near) the viewport to avoid BMS 429 rate limits
+      const rect = card.getBoundingClientRect();
+      const inViewport = rect.bottom >= -150 && rect.top <= window.innerHeight + 250;
+      if (inViewport) {
+        enqueueVenueFetch(venueCode, dateCode, regionCode);
+      }
 
       const pills = Array.from(card.querySelectorAll('[role="button"][aria-label]'));
       const parsedPills = [];
@@ -1246,6 +1300,9 @@
         if (message.type === 'RESCAN_PAGE') {
           state.venueShowsCache.clear();
           state.venueFetchStatus.clear();
+          state.venueFetchQueue.length = 0;
+          state.rateLimitUntil = 0;
+          state.rateLimitBackoffMs = 5000;
           await chrome.storage.local.remove(STORAGE_KEY_VENUE_CACHE);
           window.postMessage({ channel: CHANNEL, direction: 'from-extension', kind: 'RESCAN_STATE' }, window.location.origin);
           inferContextFromDom();
@@ -1264,6 +1321,19 @@
   const observer = new MutationObserver(() => {
     scheduleShowtimeBadgeInjection();
   });
+
+  // Trigger viewport check when the user scrolls to new theatres
+  let scrollTimer = null;
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        scheduleShowtimeBadgeInjection();
+      }, 220);
+    },
+    { passive: true }
+  );
 
   async function init() {
     try {
