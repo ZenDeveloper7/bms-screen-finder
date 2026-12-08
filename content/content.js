@@ -5,8 +5,10 @@
   const STORAGE_KEY_SCREENS = 'savedScreens';
   const STORAGE_KEY_ATTR_RULES = 'venueAttrRules';
   const STORAGE_KEY_HUD = 'hudVisible';
+  const STORAGE_KEY_VENUE_CACHE = 'byvenueCacheV1';
+  const VENUE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
   const MAX_INSPECTOR_LOGS = 20;
-  const MAX_CONCURRENT_VENUE_FETCHES = 3;
+  const MAX_CONCURRENT_VENUE_FETCHES = 2;
 
   const Parser = window.BmsAudiParser;
   if (!Parser) return;
@@ -155,6 +157,43 @@
     }
   }
 
+  async function loadPersistedVenueCache() {
+    try {
+      const res = await chrome.storage.local.get(STORAGE_KEY_VENUE_CACHE);
+      const stored = res[STORAGE_KEY_VENUE_CACHE] || {};
+      const now = Date.now();
+      for (const [key, entry] of Object.entries(stored)) {
+        if (entry && Array.isArray(entry.shows) && now - (entry.ts || 0) < VENUE_CACHE_TTL_MS) {
+          state.venueShowsCache.set(key, entry.shows);
+          state.venueFetchStatus.set(key, 'done');
+          for (const s of entry.shows) {
+            if (s.sessionId) state.showtimesMap.set(s.sessionId, s);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+
+  async function persistVenueCacheEntry(cacheKey, shows) {
+    try {
+      const res = await chrome.storage.local.get(STORAGE_KEY_VENUE_CACHE);
+      const stored = res[STORAGE_KEY_VENUE_CACHE] || {};
+      const now = Date.now();
+      // Prune expired entries to keep storage lean
+      for (const [k, v] of Object.entries(stored)) {
+        if (!v || now - (v.ts || 0) >= VENUE_CACHE_TTL_MS) {
+          delete stored[k];
+        }
+      }
+      stored[cacheKey] = { ts: now, shows };
+      await chrome.storage.local.set({ [STORAGE_KEY_VENUE_CACHE]: stored });
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+
   async function runVenueFetchJob(job) {
     state.activeVenueFetches++;
     state.venueFetchStatus.set(job.cacheKey, 'loading');
@@ -175,6 +214,13 @@
 
       if (!resp.ok) {
         state.venueFetchStatus.set(job.cacheKey, 'error');
+        addInspectorLog({
+          source: 'byvenue-err',
+          endpoint: `HTTP ${resp.status} · ${job.venueCode} (${job.dateCode})`,
+          candidates: [],
+          hasLayout: false,
+          showtimesFound: 0
+        });
         return;
       }
 
@@ -182,6 +228,7 @@
       const shows = Parser.parseByVenueResponse(json, job.venueCode);
       state.venueShowsCache.set(job.cacheKey, shows);
       state.venueFetchStatus.set(job.cacheKey, 'done');
+      persistVenueCacheEntry(job.cacheKey, shows);
 
       // Index by sessionId for instant seat-layout & showtime lookup
       for (const s of shows) {
@@ -216,11 +263,18 @@
       scheduleShowtimeBadgeInjection();
       queueHudRender();
       await syncWithBackground();
-    } catch {
+    } catch (err) {
       state.venueFetchStatus.set(job.cacheKey, 'error');
+      addInspectorLog({
+        source: 'byvenue-err',
+        endpoint: `${job.venueCode}: ${err?.message || 'fetch failed'}`,
+        candidates: [],
+        hasLayout: false,
+        showtimesFound: 0
+      });
     } finally {
       state.activeVenueFetches--;
-      drainVenueFetchQueue();
+      setTimeout(drainVenueFetchQueue, 120);
     }
   }
 
@@ -444,19 +498,27 @@
     const style = document.createElement('style');
     style.id = 'bms-audi-pill-styles';
     style.textContent = `
+      .bms-audi-pill-wrap {
+        overflow: visible !important;
+        height: auto !important;
+        max-height: none !important;
+      }
       .bms-audi-pill-host {
         position: relative !important;
+        overflow: visible !important;
         height: auto !important;
+        max-height: none !important;
         min-height: 44px !important;
-        padding-top: 4px !important;
-        padding-bottom: 4px !important;
+        padding-top: 5px !important;
+        padding-bottom: 5px !important;
         display: flex !important;
         flex-direction: column !important;
         align-items: center !important;
         justify-content: center !important;
       }
       .bms-audi-badge {
-        display: inline-flex;
+        display: inline-flex !important;
+        flex-shrink: 0 !important;
         align-items: center;
         justify-content: center;
         margin-top: 3px;
@@ -484,12 +546,12 @@
         color: #9CA3B8;
       }
       .bms-audi-badge.unknown {
-        display: none;
+        display: none !important;
         background: #1E2232;
         color: #CBD5E1;
       }
       .bms-audi-pill-host:hover .bms-audi-badge.unknown {
-        display: inline-flex;
+        display: inline-flex !important;
       }
       .bms-audi-badge:hover {
         filter: brightness(1.1);
@@ -651,6 +713,9 @@
 
   function applyBadgeToPill(pill, pillCtx, resolved, isLoading) {
     pill.classList.add('bms-audi-pill-host');
+    if (pill.parentElement && pill.parentElement.querySelectorAll(':scope > [role="button"]').length <= 2) {
+      pill.parentElement.classList.add('bms-audi-pill-wrap');
+    }
 
     const sig = `${pillCtx.venueCode}|${pillCtx.showTime}|${pillCtx.screenAttr}|${resolved?.label || ''}|${resolved?.source || ''}|${isLoading ? '1' : '0'}`;
     let badge = pill.querySelector(':scope > .bms-audi-badge');
@@ -1181,6 +1246,7 @@
         if (message.type === 'RESCAN_PAGE') {
           state.venueShowsCache.clear();
           state.venueFetchStatus.clear();
+          await chrome.storage.local.remove(STORAGE_KEY_VENUE_CACHE);
           window.postMessage({ channel: CHANNEL, direction: 'from-extension', kind: 'RESCAN_STATE' }, window.location.origin);
           inferContextFromDom();
           await decorateShowtimePills();
@@ -1209,7 +1275,7 @@
       // Default visible
     }
 
-    await loadAttrRules();
+    await Promise.all([loadAttrRules(), loadPersistedVenueCache()]);
     inferContextFromDom();
     queueHudRender();
 
