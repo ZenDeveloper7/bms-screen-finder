@@ -5,8 +5,8 @@
   const STORAGE_KEY_SCREENS = 'savedScreens';
   const STORAGE_KEY_ATTR_RULES = 'venueAttrRules';
   const STORAGE_KEY_HUD = 'hudVisible';
-  const STORAGE_KEY_VENUE_CACHE = 'byvenueCacheV1';
-  const VENUE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+  const VENUE_CACHE_PREFIX = 'bv::';
+  const VENUE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   const MAX_INSPECTOR_LOGS = 20;
   const MAX_CONCURRENT_VENUE_FETCHES = 1;
   const VENUE_FETCH_PACING_MS = 650;
@@ -180,19 +180,55 @@
     }
   }
 
+  function slimShowsForCache(shows) {
+    return shows.map((s) => ({
+      venueCode: s.venueCode,
+      venueName: s.venueName,
+      eventTitle: s.eventTitle,
+      eventCode: s.eventCode,
+      eventName: s.eventName,
+      formatLabel: s.formatLabel,
+      sessionId: s.sessionId,
+      showTime: s.showTime,
+      screenAttr: s.screenAttr,
+      screenName: s.screenName
+    }));
+  }
+
   async function loadPersistedVenueCache() {
     try {
-      const res = await chrome.storage.local.get(STORAGE_KEY_VENUE_CACHE);
-      const stored = res[STORAGE_KEY_VENUE_CACHE] || {};
+      const all = await chrome.storage.local.get(null);
       const now = Date.now();
-      for (const [key, entry] of Object.entries(stored)) {
+      const expiredKeys = [];
+      let loadedCount = 0;
+
+      for (const [storageKey, entry] of Object.entries(all)) {
+        if (!storageKey.startsWith(VENUE_CACHE_PREFIX)) continue;
+        const cacheKey = storageKey.slice(VENUE_CACHE_PREFIX.length);
         if (entry && Array.isArray(entry.shows) && now - (entry.ts || 0) < VENUE_CACHE_TTL_MS) {
-          state.venueShowsCache.set(key, entry.shows);
-          state.venueFetchStatus.set(key, 'done');
+          state.venueShowsCache.set(cacheKey, entry.shows);
+          state.venueFetchStatus.set(cacheKey, 'done');
+          loadedCount++;
           for (const s of entry.shows) {
             if (s.sessionId) state.showtimesMap.set(s.sessionId, s);
           }
+        } else {
+          expiredKeys.push(storageKey);
         }
+      }
+
+      if (expiredKeys.length > 0) {
+        await chrome.storage.local.remove(expiredKeys);
+      }
+
+      if (loadedCount > 0) {
+        addInspectorLog({
+          source: 'cache',
+          endpoint: `Loaded ${loadedCount} cached venue${loadedCount === 1 ? '' : 's'} (0 API calls)`,
+          candidates: [],
+          hasLayout: false,
+          showtimesFound: state.showtimesMap.size
+        });
       }
     } catch {
       // Ignore storage read errors
@@ -201,25 +237,59 @@
 
   async function persistVenueCacheEntry(cacheKey, shows) {
     try {
-      const res = await chrome.storage.local.get(STORAGE_KEY_VENUE_CACHE);
-      const stored = res[STORAGE_KEY_VENUE_CACHE] || {};
-      const now = Date.now();
-      // Prune expired entries to keep storage lean
-      for (const [k, v] of Object.entries(stored)) {
-        if (!v || now - (v.ts || 0) >= VENUE_CACHE_TTL_MS) {
-          delete stored[k];
-        }
-      }
-      stored[cacheKey] = { ts: now, shows };
-      await chrome.storage.local.set({ [STORAGE_KEY_VENUE_CACHE]: stored });
+      const storageKey = `${VENUE_CACHE_PREFIX}${cacheKey}`;
+      await chrome.storage.local.set({
+        [storageKey]: { ts: Date.now(), shows: slimShowsForCache(shows) }
+      });
     } catch {
       // Ignore storage write errors
     }
   }
 
+  async function clearAllVenueCache() {
+    try {
+      const all = await chrome.storage.local.get(null);
+      const keys = Object.keys(all).filter((k) => k.startsWith(VENUE_CACHE_PREFIX));
+      if (keys.length > 0) {
+        await chrome.storage.local.remove(keys);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  async function checkSingleVenueStorageCache(cacheKey) {
+    try {
+      const storageKey = `${VENUE_CACHE_PREFIX}${cacheKey}`;
+      const res = await chrome.storage.local.get(storageKey);
+      const entry = res[storageKey];
+      if (entry && Array.isArray(entry.shows) && Date.now() - (entry.ts || 0) < VENUE_CACHE_TTL_MS) {
+        state.venueShowsCache.set(cacheKey, entry.shows);
+        state.venueFetchStatus.set(cacheKey, 'done');
+        for (const s of entry.shows) {
+          if (s.sessionId) state.showtimesMap.set(s.sessionId, s);
+        }
+        return true;
+      }
+    } catch {
+      // Ignore
+    }
+    return false;
+  }
+
   async function runVenueFetchJob(job) {
     state.activeVenueFetches++;
     state.venueFetchStatus.set(job.cacheKey, 'loading');
+
+    // Cross-tab cache check: skip network call if another tab already cached this venue
+    if (await checkSingleVenueStorageCache(job.cacheKey)) {
+      state.activeVenueFetches--;
+      scheduleShowtimeBadgeInjection();
+      queueHudRender();
+      await syncWithBackground();
+      drainVenueFetchQueue();
+      return;
+    }
 
     const apiUrl =
       `https://in.bookmyshow.com/api/v3/mobile/showtimes/byvenue` +
@@ -461,8 +531,10 @@
         const vCode = shows[0].venueCode || meta.venueCode;
         const dCode = Parser.extractDateCodeFromHref(url) || meta.dateCode || state.dateCode;
         if (vCode && dCode) {
-          state.venueShowsCache.set(`${vCode}|${dCode}`, shows);
-          state.venueFetchStatus.set(`${vCode}|${dCode}`, 'done');
+          const ck = `${vCode}|${dCode}`;
+          state.venueShowsCache.set(ck, shows);
+          state.venueFetchStatus.set(ck, 'done');
+          persistVenueCacheEntry(ck, shows);
         }
         for (const s of shows) {
           if (s.sessionId) state.showtimesMap.set(s.sessionId, s);
@@ -1303,7 +1375,7 @@
           state.venueFetchQueue.length = 0;
           state.rateLimitUntil = 0;
           state.rateLimitBackoffMs = 5000;
-          await chrome.storage.local.remove(STORAGE_KEY_VENUE_CACHE);
+          await clearAllVenueCache();
           window.postMessage({ channel: CHANNEL, direction: 'from-extension', kind: 'RESCAN_STATE' }, window.location.origin);
           inferContextFromDom();
           await decorateShowtimePills();
