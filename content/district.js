@@ -70,6 +70,15 @@
     return lum < 100;
   }
 
+  function isLightText(el) {
+    if (!el) return false;
+    const col = window.getComputedStyle(el).color || '';
+    const m = col.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    if (!m) return false;
+    const lum = (Number(m[1]) + Number(m[2]) + Number(m[3])) / 3;
+    return lum > 200;
+  }
+
   function detectDateFromDom() {
     try {
       // 1. Check date strip anchors/buttons with fromdate= in href
@@ -81,31 +90,38 @@
         if (lm) return lm[1];
       }
 
-      // 2. Scan District's date buttons (text like "17 Thu" / "17\nThu") and find the dark-highlighted selected tab
-      const dayTabRegex = /^\s*([0-3]?\d)\s*(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*$/i;
-      const candidates = Array.from(document.querySelectorAll('a, button, li, div[role="button"], div'));
+      // 2. Scan District's date buttons ("17 Thu" or "Thu 17") and find the selected tab (dark bg OR white text)
+      const dayTabRegex = /^\s*(?:([0-3]?\d)\s*(Mon|Tue|Wed|Thu|Fri|Sat|Sun)|(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*([0-3]?\d))\s*$/i;
+      const candidates = Array.from(document.querySelectorAll('a, button, li, div[role="button"], div, span'));
       let selectedDayEl = null;
 
       for (const el of candidates) {
-        if (el.children.length > 3) continue;
-        const txt = (el.textContent || '').trim();
+        if (el.children.length > 4) continue;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
         if (txt.length < 4 || txt.length > 10) continue;
         if (!dayTabRegex.test(txt)) continue;
 
-        if (isDarkBg(el) || isDarkBg(el.parentElement) || el.getAttribute('aria-selected') === 'true') {
+        const firstChild = el.firstElementChild;
+        if (
+          isDarkBg(el) ||
+          isDarkBg(el.parentElement) ||
+          isDarkBg(firstChild) ||
+          isLightText(el) ||
+          isLightText(firstChild) ||
+          el.getAttribute('aria-selected') === 'true'
+        ) {
           selectedDayEl = el;
           break;
         }
       }
 
       if (selectedDayEl) {
-        const dm = (selectedDayEl.textContent || '').trim().match(dayTabRegex);
-        const day = Number(dm[1]);
+        const dm = (selectedDayEl.textContent || '').replace(/\s+/g, ' ').trim().match(dayTabRegex);
+        const day = Number(dm[1] || dm[4]);
         if (day >= 1 && day <= 31) {
-          // Walk up to find the nearest month label (JAN..DEC) in the date bar
           let month = 0;
           let cur = selectedDayEl.parentElement;
-          for (let i = 0; i < 6 && cur; i++) {
+          for (let i = 0; i < 7 && cur; i++) {
             const upText = (cur.textContent || '').toUpperCase();
             const mmMatch = upText.match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/);
             if (mmMatch) {
@@ -135,8 +151,9 @@
       if (!el || !el.textContent) return '';
       const raw = el.textContent;
       const m =
-        raw.match(/"(?:selectedDate|fromdate|showDate|sessionDate)"\s*:\s*"(\d{4}-\d{2}-\d{2})"/i) ||
-        raw.match(/"sessionDates"\s*:\s*\[\s*"(\d{4}-\d{2}-\d{2})"/i);
+        raw.match(/"(?:selectedDate|fromdate|fromDate|showDate|sessionDate|activeDate)"\s*:\s*"(\d{4}-\d{2}-\d{2})"/i) ||
+        raw.match(/"sessionDates"\s*:\s*\[\s*"(\d{4}-\d{2}-\d{2})"/i) ||
+        raw.match(/"date"\s*:\s*"(20\d{2}-\d{2}-\d{2})"/);
       return m ? m[1] : '';
     } catch {
       return '';
@@ -487,9 +504,9 @@
       const slice = tasks.slice(i, i + BATCH);
       await new Promise((resolve) => {
         requestAnimationFrame(() => {
-          for (const { pill, screenName, tooltip, isLoading } of slice) {
+          for (const { pill, screenName, tooltip } of slice) {
             if (screenName) badged++;
-            applyBadge(pill, screenName, tooltip, isLoading);
+            applyBadge(pill, screenName, tooltip);
           }
           resolve();
         });
@@ -553,17 +570,17 @@
     }
   }
 
-  function applyBadge(pill, screenName, tooltip, isLoading) {
-    pill.classList.add('dist-screen-pill-host');
-    const sig = `${screenName}|${isLoading ? '1' : '0'}`;
-    let badge = pill.querySelector(':scope > .dist-screen-badge');
-
-    if (badge && badge.dataset.distSig === sig) return;
-
-    if (!screenName && !isLoading) {
-      if (badge) badge.remove();
+  function applyBadge(pill, screenName, tooltip) {
+    if (!screenName) {
+      const existing = pill.querySelector(':scope > .dist-screen-badge');
+      if (existing) existing.remove();
       return;
     }
+
+    pill.classList.add('dist-screen-pill-host');
+    let badge = pill.querySelector(':scope > .dist-screen-badge');
+
+    if (badge && badge.dataset.distSig === screenName) return;
 
     if (!badge) {
       badge = document.createElement('span');
@@ -571,10 +588,9 @@
       pill.appendChild(badge);
     }
 
-    badge.dataset.distSig = sig;
-    badge.className = isLoading && !screenName ? 'dist-screen-badge loading' : 'dist-screen-badge';
-    badge.textContent = screenName || '…';
-    badge.title = tooltip || 'Fetching screen number…';
+    badge.dataset.distSig = screenName;
+    badge.textContent = screenName;
+    badge.title = tooltip || screenName;
   }
 
   // --- Background & Popup Messaging ---
@@ -652,8 +668,21 @@
     return true;
   });
 
-  // Watch DOM mutations & scroll (Next.js SPA transitions + lazy scroll)
-  const observer = new MutationObserver(() => {
+  function isOnlyOurBadgeMutation(mutations) {
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (!(n instanceof Element) || !n.classList.contains('dist-screen-badge')) return false;
+      }
+      for (const n of m.removedNodes) {
+        if (!(n instanceof Element) || !n.classList.contains('dist-screen-badge')) return false;
+      }
+    }
+    return true;
+  }
+
+  // Watch DOM mutations & scroll (Next.js SPA transitions + lazy scroll), ignoring our own badge inserts
+  const observer = new MutationObserver((mutations) => {
+    if (isOnlyOurBadgeMutation(mutations)) return;
     if (window.location.href !== state.pageUrl) {
       state.pageUrl = window.location.href;
       state.detectedAudi = '';

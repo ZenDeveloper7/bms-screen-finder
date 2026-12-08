@@ -1390,7 +1390,24 @@
     return true;
   });
 
-  const observer = new MutationObserver(() => {
+  function isOnlyOurBadgeMutation(mutations) {
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (!(n instanceof Element) || (!n.classList.contains('bms-audi-badge') && n.id !== 'bms-audi-finder-hud-root')) {
+          return false;
+        }
+      }
+      for (const n of m.removedNodes) {
+        if (!(n instanceof Element) || (!n.classList.contains('bms-audi-badge') && n.id !== 'bms-audi-finder-hud-root')) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  const observer = new MutationObserver((mutations) => {
+    if (isOnlyOurBadgeMutation(mutations)) return;
     scheduleShowtimeBadgeInjection();
   });
 
