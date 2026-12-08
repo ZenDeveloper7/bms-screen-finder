@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "BMS Screen & Audi Finder",
+  "version": "1.0.0",
+  "description": "Displays BookMyShow auditorium/screen numbers, seat layout stats, and saved cinema screen tags before booking.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "BMS Screen & Audi Finder",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.bookmyshow.com/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.bookmyshow.com/*"
+      ],
+      "js": [
+        "content/interceptor.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.bookmyshow.com/*"
+      ],
+      "js": [
+        "content/parser.js",
+        "content/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

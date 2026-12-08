@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BMS Screen &amp; Audi Finder</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="../icons/icon-48.png" alt="" class="logo">
+      <div>
+        <h1>BMS Screen Finder</h1>
+        <p class="subtitle">Audi &amp; layout inspector</p>
+      </div>
+    </div>
+    <label class="toggle-wrap" title="Show floating HUD on BookMyShow pages">
+      <input type="checkbox" id="hud-toggle" checked>
+      <span>HUD</span>
+    </label>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab active" data-tab="current" role="tab" aria-selected="true">Current Page</button>
+    <button type="button" class="tab" data-tab="saved" role="tab" aria-selected="false">Saved (<span id="saved-count">0</span>)</button>
+    <button type="button" class="tab" data-tab="inspector" role="tab" aria-selected="false">Inspector</button>
+  </nav>
+
+  <main>
+    <section id="panel-current" class="panel active">
+      <div id="current-content" class="stack"></div>
+    </section>
+
+    <section id="panel-saved" class="panel">
+      <div class="toolbar">
+        <input type="search" id="saved-search" class="input" placeholder="Search venue, audi, or layout ID…">
+        <div class="toolbar-actions">
+          <button type="button" id="export-btn" class="btn secondary">Export JSON</button>
+          <button type="button" id="import-btn" class="btn secondary">Import JSON</button>
+          <input type="file" id="import-file" accept="application/json" hidden>
+        </div>
+      </div>
+      <div id="import-status" class="status-msg" hidden></div>
+      <div id="saved-list" class="stack"></div>
+    </section>
+
+    <section id="panel-inspector" class="panel">
+      <div class="inspector-head">
+        <p class="muted">Intercepted BookMyShow JSON payloads on this tab:</p>
+        <button type="button" id="rescan-btn" class="btn secondary">Rescan</button>
+      </div>
+      <div id="inspector-list" class="stack"></div>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
