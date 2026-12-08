@@ -33,15 +33,82 @@
 
   // --- Date & URL Helpers ---
 
+  const MONTHS = {
+    JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
+    JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12
+  };
+
   function getActiveDateStr() {
+    // 1. Explicit URL query param (?fromdate=2026-12-18)
     const m = window.location.search.match(/[?&]fromdate=(\d{4}-\d{2}-\d{2})/i);
     if (m) return m[1];
 
+    // 2. Active date tab in District's date strip (e.g. "DEC" + selected "17 Thu")
+    const domDate = detectDateFromDom();
+    if (domDate) return domDate;
+
+    // 3. SSR #__NEXT_DATA__ JSON (first showDate / date in initial state)
+    const nextDate = detectDateFromNextData();
+    if (nextDate) return nextDate;
+
+    // 4. Fallback: today
     const d = new Date();
     const yyyy = d.getFullYear();
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
     return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function detectDateFromDom() {
+    try {
+      // Look for date strip anchors/buttons with fromdate= in href
+      const selectedLink = document.querySelector(
+        'a[href*="fromdate="][class*="active"], a[href*="fromdate="][class*="selected"], a[href*="fromdate="][aria-selected="true"]'
+      );
+      if (selectedLink) {
+        const lm = (selectedLink.getAttribute('href') || '').match(/fromdate=(\d{4}-\d{2}-\d{2})/i);
+        if (lm) return lm[1];
+      }
+
+      // Look for selected date tab by class or dark active background containing day + weekday (e.g. "17\nThu")
+      const candidates = Array.from(
+        document.querySelectorAll('[class*="date" i] [class*="active" i], [class*="date" i] [class*="selected" i], [class*="Calendar" i] [class*="active" i], [class*="Calendar" i] [class*="selected" i], [aria-selected="true"]')
+      );
+      for (const el of candidates) {
+        const txt = (el.textContent || '').trim();
+        const dm = txt.match(/\b([0-3]?\d)\b/);
+        if (!dm) continue;
+        const day = Number(dm[1]);
+        if (day < 1 || day > 31) continue;
+
+        // Find nearest month label (JAN..DEC) in the date strip container
+        const stripText = (el.closest('div, ul, section')?.parentElement?.textContent || '').toUpperCase();
+        const mmMatch = stripText.match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/);
+        const now = new Date();
+        const month = mmMatch ? MONTHS[mmMatch[1]] : (now.getMonth() + 1);
+        let year = now.getFullYear();
+        if (month < now.getMonth() + 1 - 1) year += 1;
+
+        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
+    } catch {
+      // Ignore DOM scan errors
+    }
+    return '';
+  }
+
+  function detectDateFromNextData() {
+    try {
+      const el = document.getElementById('__NEXT_DATA__');
+      if (!el || !el.textContent) return '';
+      const raw = el.textContent;
+      const m =
+        raw.match(/"(?:selectedDate|fromdate|showDate|sessionDate)"\s*:\s*"(\d{4}-\d{2}-\d{2})"/i) ||
+        raw.match(/"sessionDates"\s*:\s*\[\s*"(\d{4}-\d{2}-\d{2})"/i);
+      return m ? m[1] : '';
+    } catch {
+      return '';
+    }
   }
 
   function addInspectorLog(entry) {
@@ -293,6 +360,9 @@
         height: auto !important;
         max-height: none !important;
         overflow: visible !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
       }
       .dist-screen-badge {
         display: inline-flex !important;
