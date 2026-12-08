@@ -313,6 +313,35 @@ main {
   font-size: 10px;
 }
 
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid #2F354C;
+  background: #131622;
+  color: #CBD5E1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  background: #23283B;
+}
+
+.filter-chip.active {
+  background: #F84464;
+  border-color: #F84464;
+  color: #FFFFFF;
+}
+
+.filter-cnt {
+  font-size: 10px;
+  opacity: 0.78;
+}
+
 .empty {
   text-align: center;
   padding: 24px 12px;

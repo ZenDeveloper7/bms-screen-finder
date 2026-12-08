@@ -45,12 +45,20 @@
     hudCollapsed: false,
     pillTagModal: null,
     badgedPillCount: 0,
-    visiblePillCount: 0
+    visiblePillCount: 0,
+    activeScreenFilters: new Set(),
+    availableScreens: [], // [{ label, count }]
+    filteredMatchCount: 0,
+    filterBarCollapsed: false,
+    lastMovieSlug: Parser.extractMovieSlugFromUrl(window.location.href)
   };
 
   let hudHost = null;
   let hudShadow = null;
   let hudRenderQueued = false;
+  let filterHost = null;
+  let filterShadow = null;
+  let filterRenderQueued = false;
   let badgeInjectTimer = null;
 
   // --- Storage Helpers ---
@@ -500,6 +508,9 @@
       showtimesCount: state.showtimesMap.size,
       badgedPillCount: state.badgedPillCount,
       visiblePillCount: state.visiblePillCount,
+      availableScreens: state.availableScreens,
+      activeScreenFilters: Array.from(state.activeScreenFilters),
+      filteredMatchCount: state.filteredMatchCount,
       venuesLoadedCount: state.venueShowsCache.size,
       inspectorLogs: state.inspectorLogs
     };
@@ -622,38 +633,35 @@
     style.textContent = `
       .bms-audi-pill-wrap {
         overflow: visible !important;
-        height: auto !important;
-        max-height: none !important;
       }
       .bms-audi-pill-host {
         position: relative !important;
         overflow: visible !important;
-        height: auto !important;
-        max-height: none !important;
-        min-height: 44px !important;
-        padding-top: 5px !important;
-        padding-bottom: 5px !important;
-        display: flex !important;
-        flex-direction: column !important;
-        align-items: center !important;
-        justify-content: center !important;
       }
       .bms-audi-badge {
+        position: absolute;
+        top: -9px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 4;
         display: inline-flex !important;
-        flex-shrink: 0 !important;
         align-items: center;
         justify-content: center;
-        margin-top: 3px;
+        max-width: calc(100% - 8px);
+        overflow: hidden;
+        text-overflow: ellipsis;
         padding: 1px 6px;
-        border-radius: 3px;
+        border-radius: 4px;
         font-family: system-ui, -apple-system, sans-serif;
-        font-size: 9.5px;
+        font-size: 9px;
         font-weight: 700;
-        line-height: 1.3;
+        line-height: 1.25;
         letter-spacing: 0.2px;
         white-space: nowrap;
         cursor: pointer;
         user-select: none;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+        border: 1px solid rgba(255, 255, 255, 0.85);
       }
       .bms-audi-badge.api {
         background: #F84464;
@@ -677,6 +685,14 @@
       }
       .bms-audi-badge:hover {
         filter: brightness(1.1);
+        transform: translateX(-50%) translateY(-1px);
+      }
+      .bms-audi-pill-hidden {
+        display: none !important;
+      }
+      .bms-audi-card-dimmed {
+        opacity: 0.28 !important;
+        transition: opacity 0.15s ease;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -726,11 +742,36 @@
     return '';
   }
 
+  function setPillFilteredState(pill, card, hide) {
+    const parent = pill.parentElement;
+    const isSingleWrapper = parent && parent !== card && parent.children.length === 1;
+    if (hide) {
+      if (isSingleWrapper) {
+        parent.classList.add('bms-audi-pill-hidden');
+        pill.classList.remove('bms-audi-pill-hidden');
+      } else {
+        pill.classList.add('bms-audi-pill-hidden');
+      }
+    } else {
+      pill.classList.remove('bms-audi-pill-hidden');
+      if (parent && parent !== card) {
+        parent.classList.remove('bms-audi-pill-hidden');
+      }
+    }
+  }
+
   async function decorateShowtimePills() {
     injectPageHelperStyles();
 
     const venueLinks = Array.from(document.querySelectorAll('a[href*="/buytickets/"]'));
-    if (venueLinks.length === 0) return;
+    if (venueLinks.length === 0) {
+      state.visiblePillCount = 0;
+      state.badgedPillCount = 0;
+      state.availableScreens = [];
+      state.filteredMatchCount = 0;
+      queueFilterBarRender();
+      return;
+    }
 
     const movieSlug = Parser.extractMovieSlugFromUrl(window.location.href);
     const pageDateCode = Parser.extractDateCodeFromHref(window.location.href) || state.dateCode;
@@ -806,6 +847,7 @@
             ...pillCtx,
             sessionId: byVenueMatch?.sessionId || pillCtx.sessionId
           },
+          card,
           resolved,
           isLoading: !resolved && (fetchStatus === 'queued' || fetchStatus === 'loading')
         });
@@ -814,15 +856,47 @@
 
     state.visiblePillCount = tasks.length;
     let badgedCount = 0;
+    let matchCount = 0;
+    const filterActive = state.activeScreenFilters.size > 0;
+    const screenCounts = new Map();
+    const cardStats = new Map();
+
+    for (const { card, resolved, isLoading } of tasks) {
+      if (resolved?.label) {
+        screenCounts.set(resolved.label, (screenCounts.get(resolved.label) || 0) + 1);
+      }
+      const isMatch = !filterActive || Boolean(resolved && state.activeScreenFilters.has(resolved.label));
+      if (filterActive && isMatch) matchCount++;
+
+      let st = cardStats.get(card);
+      if (!st) {
+        st = { total: 0, matched: 0, loading: 0 };
+        cardStats.set(card, st);
+      }
+      st.total++;
+      if (isLoading) st.loading++;
+      if (isMatch) st.matched++;
+    }
+
+    const allLabels = new Set([...screenCounts.keys(), ...state.activeScreenFilters]);
+    const sortedLabels = Parser.sortScreenLabels(Array.from(allLabels));
+    state.availableScreens = sortedLabels.map((label) => ({
+      label,
+      count: screenCounts.get(label) || 0
+    }));
+    state.filteredMatchCount = filterActive ? matchCount : tasks.length;
 
     const BATCH = 24;
     for (let i = 0; i < tasks.length; i += BATCH) {
       const slice = tasks.slice(i, i + BATCH);
       await new Promise((resolve) => {
         requestAnimationFrame(() => {
-          for (const { pill, pillCtx, resolved, isLoading } of slice) {
+          for (const { pill, pillCtx, card, resolved, isLoading } of slice) {
             if (resolved) badgedCount++;
-            applyBadgeToPill(pill, pillCtx, resolved, isLoading);
+            applyBadgeToPill(pill, pillCtx, resolved, isLoading, card);
+            const isMatch = !filterActive || Boolean(resolved && state.activeScreenFilters.has(resolved.label));
+            const shouldHide = filterActive && !isLoading && !isMatch;
+            setPillFilteredState(pill, card, shouldHide);
           }
           resolve();
         });
@@ -832,15 +906,36 @@
       }
     }
 
+    if (filterActive) {
+      for (const [card, st] of cardStats.entries()) {
+        if (st.total > 0 && st.matched === 0 && st.loading === 0) {
+          card.classList.add('bms-audi-card-dimmed');
+        } else {
+          card.classList.remove('bms-audi-card-dimmed');
+        }
+      }
+    } else {
+      for (const el of document.querySelectorAll('.bms-audi-pill-hidden')) {
+        el.classList.remove('bms-audi-pill-hidden');
+      }
+      for (const el of document.querySelectorAll('.bms-audi-card-dimmed')) {
+        el.classList.remove('bms-audi-card-dimmed');
+      }
+    }
+
     state.badgedPillCount = badgedCount;
     queueHudRender();
+    queueFilterBarRender();
     await syncWithBackground();
   }
 
-  function applyBadgeToPill(pill, pillCtx, resolved, isLoading) {
+  function applyBadgeToPill(pill, pillCtx, resolved, isLoading, card) {
     pill.classList.add('bms-audi-pill-host');
-    if (pill.parentElement && pill.parentElement.querySelectorAll(':scope > [role="button"]').length <= 2) {
-      pill.parentElement.classList.add('bms-audi-pill-wrap');
+    let anc = pill.parentElement;
+    for (let depth = 0; depth < 2 && anc && anc !== card; depth++) {
+      if (anc.querySelector('a[href*="/buytickets/"]')) break;
+      anc.classList.add('bms-audi-pill-wrap');
+      anc = anc.parentElement;
     }
 
     const sig = `${pillCtx.venueCode}|${pillCtx.showTime}|${pillCtx.screenAttr}|${resolved?.label || ''}|${resolved?.source || ''}|${isLoading ? '1' : '0'}`;
@@ -1316,6 +1411,243 @@
     container.appendChild(card);
   }
 
+  // --- Shadow DOM Screen Filter Bar (for /buytickets/ pages) ---
+
+  function ensureFilterBarMounted() {
+    if (filterHost && document.documentElement.contains(filterHost)) return;
+    if (!document.body) return;
+
+    filterHost = document.createElement('div');
+    filterHost.id = 'bms-audi-filter-root';
+    filterHost.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483639;max-width:calc(100vw - 32px);font-family:system-ui,-apple-system,sans-serif;';
+    filterShadow = filterHost.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      .bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 7px 11px;
+        background: rgba(20, 22, 31, 0.95);
+        backdrop-filter: blur(8px);
+        color: #F3F4F8;
+        border: 1px solid #2A2E40;
+        border-radius: 12px;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+        font-size: 11.5px;
+        line-height: 1.3;
+        max-width: 740px;
+      }
+      .bar.collapsed {
+        border-radius: 999px;
+        padding: 6px 11px;
+      }
+      .title {
+        font-size: 11px;
+        font-weight: 700;
+        color: #9CA3B8;
+        margin-right: 2px;
+        white-space: nowrap;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid #32384F;
+        background: #1B1F2E;
+        color: #E2E8F0;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        user-select: none;
+        white-space: nowrap;
+      }
+      .chip:hover {
+        background: #252B40;
+        border-color: #464E6B;
+      }
+      .chip.active {
+        background: #F84464;
+        border-color: #F84464;
+        color: #FFFFFF;
+      }
+      .cnt {
+        font-size: 10px;
+        opacity: 0.78;
+      }
+      .meta {
+        font-size: 10.5px;
+        color: #9CA3B8;
+        margin-left: 2px;
+        white-space: nowrap;
+      }
+      .icon-btn {
+        background: transparent;
+        border: none;
+        color: #9CA3B8;
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 5px;
+        margin-left: 2px;
+      }
+      .icon-btn:hover {
+        color: #FFFFFF;
+        background: rgba(255, 255, 255, 0.1);
+      }
+    `;
+
+    const container = document.createElement('div');
+    container.id = 'filter-container';
+
+    filterShadow.appendChild(style);
+    filterShadow.appendChild(container);
+    document.body.appendChild(filterHost);
+  }
+
+  function queueFilterBarRender() {
+    if (filterRenderQueued) return;
+    filterRenderQueued = true;
+    requestAnimationFrame(() => {
+      filterRenderQueued = false;
+      renderFilterBar();
+    });
+  }
+
+  async function toggleScreenFilter(label) {
+    if (state.activeScreenFilters.has(label)) {
+      state.activeScreenFilters.delete(label);
+    } else {
+      state.activeScreenFilters.add(label);
+    }
+    await decorateShowtimePills();
+  }
+
+  async function clearScreenFilters() {
+    if (state.activeScreenFilters.size === 0) return;
+    state.activeScreenFilters.clear();
+    await decorateShowtimePills();
+  }
+
+  function renderFilterBar() {
+    const onShowtimes =
+      !window.location.pathname.includes('/seat-layout/') &&
+      state.visiblePillCount > 0 &&
+      state.availableScreens.length > 0;
+
+    if (!onShowtimes) {
+      if (filterHost) filterHost.style.display = 'none';
+      return;
+    }
+
+    ensureFilterBarMounted();
+    if (!filterShadow) return;
+    filterHost.style.display = 'block';
+
+    const container = filterShadow.getElementById('filter-container');
+    if (!container) return;
+    container.textContent = '';
+
+    const filterActive = state.activeScreenFilters.size > 0;
+    const bar = document.createElement('div');
+    bar.className = state.filterBarCollapsed ? 'bar collapsed' : 'bar';
+
+    if (state.filterBarCollapsed) {
+      const expandChip = document.createElement('button');
+      expandChip.type = 'button';
+      expandChip.className = filterActive ? 'chip active' : 'chip';
+      expandChip.textContent = filterActive
+        ? `Screens: ${state.activeScreenFilters.size} selected (${state.filteredMatchCount}/${state.visiblePillCount})`
+        : `Filter Screens (${state.availableScreens.length})`;
+      expandChip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.filterBarCollapsed = false;
+        renderFilterBar();
+      });
+      bar.appendChild(expandChip);
+
+      if (filterActive) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'icon-btn';
+        clearBtn.title = 'Clear screen filter';
+        clearBtn.textContent = '×';
+        clearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          clearScreenFilters();
+        });
+        bar.appendChild(clearBtn);
+      }
+
+      container.appendChild(bar);
+      return;
+    }
+
+    const title = document.createElement('span');
+    title.className = 'title';
+    title.textContent = 'Screens:';
+    bar.appendChild(title);
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = filterActive ? 'chip' : 'chip active';
+    allBtn.textContent = 'All';
+    allBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearScreenFilters();
+    });
+    bar.appendChild(allBtn);
+
+    for (const { label, count } of state.availableScreens) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      const isSelected = state.activeScreenFilters.has(label);
+      chip.className = isSelected ? 'chip active' : 'chip';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = label;
+      chip.appendChild(nameSpan);
+
+      const cntSpan = document.createElement('span');
+      cntSpan.className = 'cnt';
+      cntSpan.textContent = String(count);
+      chip.appendChild(cntSpan);
+
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleScreenFilter(label);
+      });
+      bar.appendChild(chip);
+    }
+
+    if (filterActive) {
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = `${state.filteredMatchCount}/${state.visiblePillCount} shows`;
+      bar.appendChild(meta);
+    }
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'icon-btn';
+    collapseBtn.title = 'Minimize screen filter';
+    collapseBtn.textContent = '−';
+    collapseBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.filterBarCollapsed = true;
+      renderFilterBar();
+    });
+    bar.appendChild(collapseBtn);
+
+    container.appendChild(bar);
+  }
+
   // --- Event Listeners ---
 
   window.addEventListener('message', async (event) => {
@@ -1325,6 +1657,11 @@
 
     if (msg.kind === 'ROUTE_CHANGE') {
       state.pageUrl = msg.payload?.url || window.location.href;
+      const nextSlug = Parser.extractMovieSlugFromUrl(state.pageUrl);
+      if (nextSlug && state.lastMovieSlug && nextSlug !== state.lastMovieSlug) {
+        state.activeScreenFilters.clear();
+      }
+      if (nextSlug) state.lastMovieSlug = nextSlug;
       state.detectedAudi = '';
       state.detectedSource = '';
       state.detectedNotes = '';
@@ -1334,9 +1671,12 @@
       state.pillTagModal = null;
       state.visiblePillCount = 0;
       state.badgedPillCount = 0;
+      state.availableScreens = [];
+      state.filteredMatchCount = 0;
       inferContextFromDom();
       scheduleShowtimeBadgeInjection();
       queueHudRender();
+      queueFilterBarRender();
       await syncWithBackground();
       return;
     }
@@ -1369,6 +1709,13 @@
           sendResponse({ ok: true });
           return;
         }
+        if (message.type === 'SET_SCREEN_FILTER') {
+          const screens = Array.isArray(message.screens) ? message.screens : [];
+          state.activeScreenFilters = new Set(screens.filter(Boolean));
+          await decorateShowtimePills();
+          sendResponse({ ok: true, state: getSerializableState() });
+          return;
+        }
         if (message.type === 'RESCAN_PAGE') {
           state.venueShowsCache.clear();
           state.venueFetchStatus.clear();
@@ -1393,12 +1740,22 @@
   function isOnlyOurBadgeMutation(mutations) {
     for (const m of mutations) {
       for (const n of m.addedNodes) {
-        if (!(n instanceof Element) || (!n.classList.contains('bms-audi-badge') && n.id !== 'bms-audi-finder-hud-root')) {
+        if (
+          !(n instanceof Element) ||
+          (!n.classList.contains('bms-audi-badge') &&
+            n.id !== 'bms-audi-finder-hud-root' &&
+            n.id !== 'bms-audi-filter-root')
+        ) {
           return false;
         }
       }
       for (const n of m.removedNodes) {
-        if (!(n instanceof Element) || (!n.classList.contains('bms-audi-badge') && n.id !== 'bms-audi-finder-hud-root')) {
+        if (
+          !(n instanceof Element) ||
+          (!n.classList.contains('bms-audi-badge') &&
+            n.id !== 'bms-audi-finder-hud-root' &&
+            n.id !== 'bms-audi-filter-root')
+        ) {
           return false;
         }
       }

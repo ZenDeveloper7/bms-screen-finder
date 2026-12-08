@@ -176,6 +176,69 @@ function renderCurrentPage() {
     card.appendChild(desc);
 
     container.appendChild(card);
+
+    const screens = Array.isArray(currentTabState.availableScreens) ? currentTabState.availableScreens : [];
+    if (screens.length > 0) {
+      const filterCard = document.createElement('div');
+      filterCard.className = 'card';
+
+      const fHead = document.createElement('div');
+      fHead.className = 'row-between';
+
+      const fTitle = document.createElement('div');
+      fTitle.className = 'card-title';
+      fTitle.style.marginBottom = '0';
+      fTitle.textContent = 'Filter by Screen';
+      fHead.appendChild(fTitle);
+
+      const activeSet = new Set(currentTabState.activeScreenFilters || []);
+      if (activeSet.size > 0) {
+        const matchMeta = document.createElement('span');
+        matchMeta.className = 'small';
+        matchMeta.textContent = `${currentTabState.filteredMatchCount ?? 0} / ${currentTabState.visiblePillCount} shows`;
+        fHead.appendChild(matchMeta);
+      }
+      filterCard.appendChild(fHead);
+
+      const chips = document.createElement('div');
+      chips.className = 'chips';
+      chips.style.marginTop = '8px';
+      chips.style.gap = '6px';
+
+      const allChip = document.createElement('button');
+      allChip.type = 'button';
+      allChip.className = activeSet.size === 0 ? 'filter-chip active' : 'filter-chip';
+      allChip.textContent = 'All';
+      allChip.addEventListener('click', () => applyPopupScreenFilter([]));
+      chips.appendChild(allChip);
+
+      for (const { label, count } of screens) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isSel = activeSet.has(label);
+        btn.className = isSel ? 'filter-chip active' : 'filter-chip';
+
+        const lblSpan = document.createElement('span');
+        lblSpan.textContent = label;
+        btn.appendChild(lblSpan);
+
+        const cntSpan = document.createElement('span');
+        cntSpan.className = 'filter-cnt';
+        cntSpan.textContent = String(count);
+        btn.appendChild(cntSpan);
+
+        btn.addEventListener('click', () => {
+          const next = new Set(activeSet);
+          if (next.has(label)) next.delete(label);
+          else next.add(label);
+          applyPopupScreenFilter(Array.from(next));
+        });
+        chips.appendChild(btn);
+      }
+
+      filterCard.appendChild(chips);
+      container.appendChild(filterCard);
+    }
     return;
   }
 
@@ -224,6 +287,22 @@ function renderCurrentPage() {
   }
 
   container.appendChild(hero);
+}
+
+async function applyPopupScreenFilter(screens) {
+  if (activeTabId === null) return;
+  try {
+    const resp = await chrome.tabs.sendMessage(activeTabId, {
+      type: 'SET_SCREEN_FILTER',
+      screens
+    });
+    if (resp?.ok && resp.state) {
+      currentTabState = resp.state;
+      renderCurrentPage();
+    }
+  } catch {
+    // Ignore if tab is unavailable
+  }
 }
 
 function renderSavedScreens() {

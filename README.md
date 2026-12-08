@@ -1,17 +1,16 @@
-# 🎬 BMS & District Screen Finder
+# 🎬 BMS Screen & Audi Finder
 
 <p align="center">
   <img src="icons/icon-128.png" alt="BMS Screen & Audi Finder Icon" width="96" height="96">
 </p>
 
 <p align="center">
-  <strong>See exact Screen &amp; Auditorium (Audi) numbers directly on BookMyShow &amp; District show timings — before booking your ticket.</strong>
+  <strong>See exact BookMyShow Screen &amp; Auditorium (Audi) numbers directly on the show timings page — before booking your ticket.</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Manifest-V3-4688F1?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Manifest V3">
   <img src="https://img.shields.io/badge/BookMyShow-in.bookmyshow.com-F84464?style=for-the-badge" alt="BookMyShow">
-  <img src="https://img.shields.io/badge/District-district.in-7C3AED?style=for-the-badge" alt="District">
   <img src="https://img.shields.io/badge/Zero%20Backend-100%25%20Local-16A34A?style=for-the-badge" alt="100% Local">
   <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="MIT License">
 </p>
@@ -84,8 +83,7 @@ bms-screen-finder/
 ├── content/
 │   ├── interceptor.js          # MAIN-world fetch/XHR/SPA route listener
 │   ├── parser.js               # Pure BMS API & DOM parser (unit-tested)
-│   ├── content.js              # BookMyShow pill badges, 24h cache & HUD
-│   └── district.js             # District.in pill badges, 24h cache & exact sid matcher
+│   └── content.js              # Pill badge injector & Shadow DOM HUD
 ├── popup/
 │   ├── popup.html              # 3-tab extension popup UI
 │   ├── popup.css               # Cinema-dark popup styling
