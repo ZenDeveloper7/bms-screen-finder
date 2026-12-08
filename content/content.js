@@ -447,16 +447,18 @@
       .bms-audi-pill-host {
         position: relative !important;
         overflow: visible !important;
+        margin-bottom: 12px !important;
       }
       .bms-audi-badge {
         position: absolute;
-        top: -9px;
-        left: 6px;
+        bottom: -10px;
+        left: 50%;
+        transform: translateX(-50%);
         z-index: 4;
         display: inline-flex;
         align-items: center;
         gap: 3px;
-        padding: 1px 6px;
+        padding: 1px 7px;
         border-radius: 4px;
         font-family: system-ui, -apple-system, sans-serif;
         font-size: 9.5px;
@@ -495,7 +497,7 @@
       }
       .bms-audi-badge:hover {
         filter: brightness(1.1);
-        transform: translateY(-1px);
+        transform: translateX(-50%) translateY(-1px);
       }
     `;
     (document.head || document.documentElement).appendChild(style);
