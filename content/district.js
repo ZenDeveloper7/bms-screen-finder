@@ -59,37 +59,69 @@
     return `${yyyy}-${mm}-${dd}`;
   }
 
+  function isDarkBg(el) {
+    if (!el) return false;
+    const bg = window.getComputedStyle(el).backgroundColor || '';
+    const m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
+    if (!m) return false;
+    const alpha = m[4] !== undefined ? Number(m[4]) : 1;
+    if (alpha < 0.5) return false;
+    const lum = (Number(m[1]) + Number(m[2]) + Number(m[3])) / 3;
+    return lum < 100;
+  }
+
   function detectDateFromDom() {
     try {
-      // Look for date strip anchors/buttons with fromdate= in href
+      // 1. Check date strip anchors/buttons with fromdate= in href
       const selectedLink = document.querySelector(
-        'a[href*="fromdate="][class*="active"], a[href*="fromdate="][class*="selected"], a[href*="fromdate="][aria-selected="true"]'
+        'a[href*="fromdate="][class*="active" i], a[href*="fromdate="][class*="selected" i], a[href*="fromdate="][aria-selected="true"]'
       );
       if (selectedLink) {
         const lm = (selectedLink.getAttribute('href') || '').match(/fromdate=(\d{4}-\d{2}-\d{2})/i);
         if (lm) return lm[1];
       }
 
-      // Look for selected date tab by class or dark active background containing day + weekday (e.g. "17\nThu")
-      const candidates = Array.from(
-        document.querySelectorAll('[class*="date" i] [class*="active" i], [class*="date" i] [class*="selected" i], [class*="Calendar" i] [class*="active" i], [class*="Calendar" i] [class*="selected" i], [aria-selected="true"]')
-      );
+      // 2. Scan District's date buttons (text like "17 Thu" / "17\nThu") and find the dark-highlighted selected tab
+      const dayTabRegex = /^\s*([0-3]?\d)\s*(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*$/i;
+      const candidates = Array.from(document.querySelectorAll('a, button, li, div[role="button"], div'));
+      let selectedDayEl = null;
+
       for (const el of candidates) {
+        if (el.children.length > 3) continue;
         const txt = (el.textContent || '').trim();
-        const dm = txt.match(/\b([0-3]?\d)\b/);
-        if (!dm) continue;
+        if (txt.length < 4 || txt.length > 10) continue;
+        if (!dayTabRegex.test(txt)) continue;
+
+        if (isDarkBg(el) || isDarkBg(el.parentElement) || el.getAttribute('aria-selected') === 'true') {
+          selectedDayEl = el;
+          break;
+        }
+      }
+
+      if (selectedDayEl) {
+        const dm = (selectedDayEl.textContent || '').trim().match(dayTabRegex);
         const day = Number(dm[1]);
-        if (day < 1 || day > 31) continue;
+        if (day >= 1 && day <= 31) {
+          // Walk up to find the nearest month label (JAN..DEC) in the date bar
+          let month = 0;
+          let cur = selectedDayEl.parentElement;
+          for (let i = 0; i < 6 && cur; i++) {
+            const upText = (cur.textContent || '').toUpperCase();
+            const mmMatch = upText.match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/);
+            if (mmMatch) {
+              month = MONTHS[mmMatch[1]];
+              break;
+            }
+            cur = cur.parentElement;
+          }
 
-        // Find nearest month label (JAN..DEC) in the date strip container
-        const stripText = (el.closest('div, ul, section')?.parentElement?.textContent || '').toUpperCase();
-        const mmMatch = stripText.match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/);
-        const now = new Date();
-        const month = mmMatch ? MONTHS[mmMatch[1]] : (now.getMonth() + 1);
-        let year = now.getFullYear();
-        if (month < now.getMonth() + 1 - 1) year += 1;
+          const now = new Date();
+          if (!month) month = now.getMonth() + 1;
+          let year = now.getFullYear();
+          if (month < now.getMonth() + 1 - 1) year += 1;
 
-        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
       }
     } catch {
       // Ignore DOM scan errors
