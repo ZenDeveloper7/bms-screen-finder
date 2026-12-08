@@ -800,6 +800,60 @@
     return `SESSION::${code}::${sid}`;
   }
 
+  /**
+   * Parses District.in `/gw/consumer/movies/v1/cinema/sessions` response.
+   * Path: pageData.sessions[] -> { audi, sid, cid, showTimeText, scrnFmt, premiumLabel, avail, total }
+   */
+  function parseDistrictCinemaSessions(json, fallbackCinemaId = '') {
+    const sessions = Array.isArray(json?.pageData?.sessions) ? json.pageData.sessions : [];
+    const results = [];
+
+    for (const s of sessions) {
+      if (!s || typeof s !== 'object') continue;
+      const screenName = normalizeAudiLabel(s.audi, 'audi');
+      results.push({
+        cinemaId: String(s.cid || fallbackCinemaId || ''),
+        sid: String(s.sid || ''),
+        showTime: normalizeTimeKey(s.showTimeText || ''),
+        scrnFmt: normalizeAttrKey(s.scrnFmt || ''),
+        premiumLabel: normalizeAttrKey(s.premiumLabel || ''),
+        screenName,
+        rawAudi: String(s.audi || '').trim(),
+        avail: Number(s.avail ?? 0),
+        total: Number(s.total ?? 0),
+        showDate: String(s.showDate || '')
+      });
+    }
+
+    return results;
+  }
+
+  /**
+   * Extracts District cinemaId from a cinema URL like:
+   *   "/movies/pvr-superplex-inorbit-luxe-pxl-4dx-cyberabad-CD1022263"
+   */
+  function extractDistrictCinemaId(href) {
+    if (!href || typeof href !== 'string') return '';
+    const m = href.match(/-CD(\d+)(?:\/|\?|$)/i);
+    return m ? m[1] : '';
+  }
+
+  /**
+   * Extracts { cinemaId, sid } from District's encsessionid query param:
+   *   "encsessionid=1022263-35473-OBESMD-Mm5dpqTqJz"
+   *   "encsessionid=1022263-35473__1797494100__..."
+   */
+  function parseDistrictEncSessionId(hrefOrParam) {
+    if (!hrefOrParam || typeof hrefOrParam !== 'string') return { cinemaId: '', sid: '' };
+    let val = hrefOrParam;
+    const q = hrefOrParam.match(/[?&]encsessionid=([^&]+)/i);
+    if (q) val = decodeURIComponent(q[1]);
+
+    const m = val.match(/^(\d+)-(\d+)(?:-|__|$)/);
+    if (!m) return { cinemaId: '', sid: '' };
+    return { cinemaId: m[1], sid: m[2] };
+  }
+
   function formatBadgeShort(label) {
     if (!label) return '';
     const m = label.match(/(audi|screen|scr|hall)\s*[-:#]?\s*([0-9]{1,2}[a-z]?)/i);
@@ -829,6 +883,9 @@
     makeVenueKey,
     makeAttrRuleKey,
     makeSessionRuleKey,
+    parseDistrictCinemaSessions,
+    extractDistrictCinemaId,
+    parseDistrictEncSessionId,
     formatBadgeShort
   };
 

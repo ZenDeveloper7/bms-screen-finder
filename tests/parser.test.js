@@ -159,3 +159,53 @@ test('extracts venue, session, and date metadata from live BMS seat-layout URL',
   assert.equal(meta.dateCode, '20261217');
   assert.equal(meta.regionCode, 'HYD');
 });
+
+test('parses live District.in /cinema/sessions JSON and encsessionid URLs', () => {
+  const districtResp = {
+    pageData: {
+      sessions: [
+        {
+          audi: 'SCREEN 8',
+          cid: 1022263,
+          sid: '35473',
+          showTimeText: '08:10 AM',
+          scrnFmt: 'MS INFINITY VISION 4DX-3D',
+          premiumLabel: '4DX',
+          avail: 0,
+          total: 68,
+          showDate: '2026-12-17'
+        },
+        {
+          audi: 'SCREEN 1',
+          cid: 1020777,
+          sid: '113245',
+          showTimeText: '09:00 AM',
+          scrnFmt: '2D',
+          avail: 212,
+          total: 212,
+          showDate: '2026-12-09'
+        }
+      ]
+    }
+  };
+
+  const sessions = Parser.parseDistrictCinemaSessions(districtResp);
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].screenName, 'Screen 8');
+  assert.equal(sessions[0].sid, '35473');
+  assert.equal(sessions[0].total, 68);
+  assert.equal(sessions[1].screenName, 'Screen 1');
+
+  assert.equal(
+    Parser.extractDistrictCinemaId('/movies/pvr-superplex-inorbit-luxe-pxl-4dx-cyberabad-CD1022263'),
+    '1022263'
+  );
+  assert.deepEqual(
+    Parser.parseDistrictEncSessionId('/movies/seat-layout/Mm5dpqTqJz?encsessionid=1022263-35473-OBESMD-Mm5dpqTqJz&type=MOVIES'),
+    { cinemaId: '1022263', sid: '35473' }
+  );
+  assert.deepEqual(
+    Parser.parseDistrictEncSessionId('1022263-35473__1797494100__abc'),
+    { cinemaId: '1022263', sid: '35473' }
+  );
+});
